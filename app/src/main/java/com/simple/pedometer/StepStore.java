@@ -2,11 +2,13 @@ package com.simple.pedometer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 /**
  * Keeps the daily step totals in SharedPreferences.
@@ -21,6 +23,12 @@ public class StepStore {
     public static final String PREFS = "steps";
     private static final String KEY_LAST_COUNTER = "last_counter";
     private static final String KEY_LAST_DATE = "last_date";
+    private static final String KEY_LAST_READING_TIME = "last_reading_ms";
+    private static final String KEY_BOOT_TIME = "boot_time_ms";
+    private static final String KEY_LOW_BASE = "low_base";
+    private static final String KEY_LOG = "sensor_log";
+    private static final int LOG_SIZE = 40;
+    private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("d MMM HH:mm");
     private static final String DAY_PREFIX = "day_";
     /** Steps added by hand (walks without the phone), kept apart from counted steps. */
     private static final String MANUAL_PREFIX = "manual_";
@@ -59,17 +67,57 @@ public class StepStore {
         return prefs;
     }
 
-    /** Records a new reading from the step counter sensor and returns today's total. */
+    /**
+     * Records a new reading from the step counter sensor and returns today's total.
+     *
+     * The sensor reports steps since the phone was switched on. Some sensors
+     * (seen on MediaTek phones) briefly report a lower value after being
+     * switched on, then jump back to the real total. Treating every lower
+     * value as a restart used to add the whole since-boot count again, so:
+     * a restart is detected from the boot time, a lower value without a
+     * restart is ignored, and an increase that is faster than anyone can walk
+     * is logged as a glitch and not added.
+     */
     public synchronized int onCounterReading(long counter) {
+        long now = System.currentTimeMillis();
+        long bootTime = now - SystemClock.elapsedRealtime();
         long last = prefs.getLong(KEY_LAST_COUNTER, -1);
+        long lastReading = prefs.getLong(KEY_LAST_READING_TIME, 0);
+        long savedBoot = prefs.getLong(KEY_BOOT_TIME, 0);
+        // Boot time moves a little with clock adjustments; a restart moves it by much more.
+        boolean rebooted = savedBoot != 0 && Math.abs(bootTime - savedBoot) > 120_000;
+        SharedPreferences.Editor edit = prefs.edit().putLong(KEY_BOOT_TIME, bootTime);
+
         long delta;
         if (last < 0) {
-            delta = 0;          // First reading ever: start counting from now.
+            delta = 0;                          // First reading ever: start counting from now.
+        } else if (rebooted) {
+            // Restarted: everything counted since switching on is new.
+            delta = Math.min(counter, maxPossibleSteps(SystemClock.elapsedRealtime()));
+            log(edit, "restart: +" + delta + " (counter " + counter + ")");
         } else if (counter < last) {
-            delta = counter;    // Phone rebooted, sensor restarted from zero.
+            // Lower value without a restart: a sensor glitch, unless the
+            // sensor really started again from a new base (then the next
+            // readings climb from here and are counted from this base).
+            long lowBase = prefs.getLong(KEY_LOW_BASE, -1);
+            if (lowBase < 0 || counter < lowBase) {
+                edit.putLong(KEY_LOW_BASE, counter);
+                log(edit, "ignored lower value " + counter + " (was " + last + ")");
+                edit.apply();   // Keeps the last real reading (and its time) as the base.
+                return getToday();
+            }
+            delta = counter - lowBase;
+            log(edit, "sensor restarted from " + lowBase + ": +" + delta);
         } else {
             delta = counter - last;
+            long allowed = lastReading == 0 ? Long.MAX_VALUE : maxPossibleSteps(now - lastReading);
+            if (delta > allowed) {
+                log(edit, "ignored jump +" + delta + " in " + (now - lastReading) / 1000 + " s (counter "
+                        + last + " -> " + counter + ")");
+                delta = 0;
+            }
         }
+        edit.remove(KEY_LOW_BASE);
 
         // Readings are at most about an hour apart. If midnight passed since the
         // previous one, those steps were (almost always) taken before midnight,
@@ -77,12 +125,32 @@ public class StepStore {
         String today = LocalDate.now().toString();
         String dayOfSteps = prefs.getString(KEY_LAST_DATE, today);
         String key = DAY_PREFIX + dayOfSteps;
-        prefs.edit()
-                .putLong(KEY_LAST_COUNTER, counter)
+        edit.putLong(KEY_LAST_COUNTER, counter)
+                .putLong(KEY_LAST_READING_TIME, now)
                 .putString(KEY_LAST_DATE, today)
                 .putInt(key, (int) (prefs.getInt(key, 0) + delta))
                 .apply();
-        return getSteps(LocalDate.now());
+        return getToday();
+    }
+
+    /** The most steps a person could take in this time (4 per second, plus a margin). */
+    private static long maxPossibleSteps(long millis) {
+        return 200 + millis / 250;
+    }
+
+    /** Keeps the last {@link #LOG_SIZE} unusual sensor events, for the step sensor log. */
+    private void log(SharedPreferences.Editor edit, String message) {
+        String line = LocalDateTime.now().format(LOG_TIME) + "  " + message;
+        String old = prefs.getString(KEY_LOG, "");
+        String[] lines = old.isEmpty() ? new String[0] : old.split("\n");
+        StringBuilder sb = new StringBuilder(line);
+        for (int i = 0; i < Math.min(lines.length, LOG_SIZE - 1); i++) sb.append('\n').append(lines[i]);
+        edit.putString(KEY_LOG, sb.toString());
+    }
+
+    /** Recent restarts and glitches of the step sensor, newest first. */
+    public String getSensorLog() {
+        return prefs.getString(KEY_LOG, "");
     }
 
     /**
@@ -170,7 +238,7 @@ public class StepStore {
     public int takeStepsSinceLastHourMark() {
         String today = LocalDate.now().toString();
         // Only steps the phone counted: adding steps by hand mustn't hide a reminder.
-        int total = prefs.getInt(DAY_PREFIX + today, 0);
+        int total = getCountedSteps(LocalDate.now());
         boolean sameDay = today.equals(prefs.getString(KEY_HOUR_MARK_DATE, ""));
         int steps = sameDay ? total - prefs.getInt(KEY_HOUR_MARK, 0) : -1;
         prefs.edit().putInt(KEY_HOUR_MARK, total).putString(KEY_HOUR_MARK_DATE, today).apply();
@@ -207,9 +275,14 @@ public class StepStore {
         prefs.edit().putBoolean(KEY_REMINDERS, enabled).apply();
     }
 
-    /** All steps for a day: counted by the phone plus any added by hand. */
+    /** All steps for a day: counted by the phone plus any added (or corrected) by hand. */
     public int getSteps(LocalDate date) {
-        return prefs.getInt(DAY_PREFIX + date, 0) + getManualSteps(date);
+        return Math.max(0, getCountedSteps(date) + getManualSteps(date));
+    }
+
+    /** Steps the phone itself counted on a day. */
+    public int getCountedSteps(LocalDate date) {
+        return prefs.getInt(DAY_PREFIX + date, 0);
     }
 
     public int getManualSteps(LocalDate date) {
@@ -218,8 +291,16 @@ public class StepStore {
 
     /** Adds steps walked without the phone to a day (up to {@link #MAX_MANUAL_STEPS} in total). */
     public void addManualSteps(LocalDate date, int steps) {
-        int total = Math.max(0, Math.min(MAX_MANUAL_STEPS, getManualSteps(date) + steps));
+        int total = Math.max(0, Math.min(MAX_MANUAL_STEPS, Math.max(0, getManualSteps(date)) + steps));
         prefs.edit().putInt(MANUAL_PREFIX + date, total).apply();
+    }
+
+    /**
+     * Sets a day's total by hand, e.g. to fix a wrong count. Stored as a
+     * correction on top of the counted steps, so "Remove added" undoes it.
+     */
+    public void setDayTotal(LocalDate date, int total) {
+        prefs.edit().putInt(MANUAL_PREFIX + date, total - getCountedSteps(date)).apply();
     }
 
     public void clearManualSteps(LocalDate date) {

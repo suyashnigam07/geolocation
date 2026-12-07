@@ -134,6 +134,10 @@ public class MainActivity extends Activity {
             });
         }
         findViewById(R.id.add_steps).setOnClickListener(v -> addSteps());
+        stepsToday.setOnLongClickListener(v -> {
+            showSensorLog();
+            return true;
+        });
         ring = findViewById(R.id.ring);
         chart = findViewById(R.id.chart);
         batteryCard = findViewById(R.id.battery_card);
@@ -361,7 +365,7 @@ public class MainActivity extends Activity {
         boolean anyManual = false;
         for (int i = 0; i < 7; i++) {
             LocalDate day = today.minusDays(i);
-            boolean manual = store.getManualSteps(day) > 0;
+            boolean manual = store.getManualSteps(day) != 0;
             anyManual |= manual;
             weekTable.addView(tableRow(new String[]{
                     i == 0 ? "Today" : i == 1 ? "Yesterday" : day.format(TABLE_DAY_FORMAT),
@@ -372,7 +376,7 @@ public class MainActivity extends Activity {
         }
         if (anyManual) {
             TextView note = new TextView(this);
-            note.setText("\u270E includes steps you added by hand");
+            note.setText("\u270E includes steps added or corrected by hand");
             note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             note.setTextColor(getColor(R.color.text_secondary));
             note.setPadding(0, (int) (6 * getResources().getDisplayMetrics().density), 0, 0);
@@ -438,16 +442,32 @@ public class MainActivity extends Activity {
         days.addView(yesterdayButton);
         days.check(todayButton.getId());
 
+        RadioGroup mode = new RadioGroup(this);
+        RadioButton addMode = new RadioButton(this);
+        addMode.setText("Add steps walked without phone");
+        addMode.setId(View.generateViewId());
+        RadioButton totalMode = new RadioButton(this);
+        totalMode.setText("Set the day's correct total");
+        totalMode.setId(View.generateViewId());
+        mode.addView(addMode);
+        mode.addView(totalMode);
+        mode.check(addMode.getId());
+
         EditText amount = new EditText(this);
         amount.setInputType(InputType.TYPE_CLASS_NUMBER);
         amount.setHint("Steps, e.g. 2500");
+        mode.setOnCheckedChangeListener((group, id) -> amount.setHint(id == totalMode.getId()
+                ? "Correct total for the day, e.g. 4000" : "Steps, e.g. 2500"));
 
         TextView already = new TextView(this);
         already.setTextColor(getColor(R.color.text_secondary));
         Runnable showAdded = () -> {
             LocalDate day = days.getCheckedRadioButtonId() == todayButton.getId() ? today : today.minusDays(1);
             int added = store.getManualSteps(day);
-            already.setText(added == 0 ? "" : "Already added by hand: " + numberFormat.format(added) + " steps");
+            already.setText("Total now: " + numberFormat.format(store.getSteps(day)) + " steps"
+                    + (added == 0 ? "" : added > 0
+                            ? " (incl. " + numberFormat.format(added) + " added by hand)"
+                            : " (corrected by hand)"));
         };
         days.setOnCheckedChangeListener((group, id) -> showAdded.run());
         showAdded.run();
@@ -457,41 +477,61 @@ public class MainActivity extends Activity {
         int pad = (int) (24 * density);
         form.setPadding(pad, (int) (8 * density), pad, 0);
         form.addView(days);
+        form.addView(mode);
         form.addView(amount);
         form.addView(already);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Add steps")
-                .setMessage("For walks without your phone. Added steps count towards your total, "
-                        + "distance, calories and friends.")
+                .setMessage("Add a walk you did without your phone, or fix a wrong count. "
+                        + "Changes count towards your total, distance, calories and friends.")
                 .setView(form)
-                .setPositiveButton("Add", null)
-                .setNeutralButton("Remove added", null)
+                .setPositiveButton("Save", null)
+                .setNeutralButton("Undo changes", null)
                 .setNegativeButton("Cancel", null)
                 .show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             LocalDate day = days.getCheckedRadioButtonId() == todayButton.getId() ? today : today.minusDays(1);
-            int steps = parse(amount, 0);
-            if (steps <= 0 || steps > StepStore.MAX_MANUAL_STEPS) {
-                amount.setError("Enter 1 to " + numberFormat.format(StepStore.MAX_MANUAL_STEPS));
+            int steps = parse(amount, -1);
+            boolean setTotal = mode.getCheckedRadioButtonId() == totalMode.getId();
+            if (steps < (setTotal ? 0 : 1) || steps > StepStore.MAX_MANUAL_STEPS) {
+                amount.setError("Enter " + (setTotal ? 0 : 1) + " to " + numberFormat.format(StepStore.MAX_MANUAL_STEPS));
                 return;
             }
-            store.addManualSteps(day, steps);
+            if (setTotal) {
+                store.setDayTotal(day, steps);
+                Toast.makeText(this, "Total set to " + numberFormat.format(steps) + " steps", Toast.LENGTH_SHORT).show();
+            } else {
+                store.addManualSteps(day, steps);
+                Toast.makeText(this, "Added " + numberFormat.format(steps) + " steps", Toast.LENGTH_SHORT).show();
+            }
             Friends.upload(this);
-            Toast.makeText(this, "Added " + numberFormat.format(steps) + " steps", Toast.LENGTH_SHORT).show();
             dialog.dismiss();
         });
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             LocalDate day = days.getCheckedRadioButtonId() == todayButton.getId() ? today : today.minusDays(1);
             if (store.getManualSteps(day) == 0) {
-                Toast.makeText(this, "No steps were added by hand for that day", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Nothing was added or corrected by hand for that day", Toast.LENGTH_SHORT).show();
                 return;
             }
             store.clearManualSteps(day);
             Friends.upload(this);
-            Toast.makeText(this, "Removed the steps added by hand", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Back to the counted steps", Toast.LENGTH_SHORT).show();
             dialog.dismiss();
         });
+    }
+
+    /** Recent restarts and glitches of the step sensor (long-press today's steps). */
+    private void showSensorLog() {
+        String log = store.getSensorLog();
+        new AlertDialog.Builder(this)
+                .setTitle("Step sensor log")
+                .setMessage(log.isEmpty()
+                        ? "No restarts or glitches recorded yet."
+                        : "Unusual readings from the phone's step sensor (newest first). "
+                                + "Ignored readings were not added to your steps.\n\n" + log)
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     private void editProfile() {
