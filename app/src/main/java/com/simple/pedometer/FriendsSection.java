@@ -57,6 +57,7 @@ class FriendsSection {
     private final Button add;
     private final View locationBox;
     private final Switch locationSwitch;
+    private final TextView locationHint;
     static final int REQUEST_LOCATION = 20;
     static final int REQUEST_BACKGROUND_LOCATION = 21;
     private List<Friends.Activity> lastFriends = new ArrayList<>();
@@ -73,6 +74,7 @@ class FriendsSection {
         add = activity.findViewById(R.id.friends_add);
         locationBox = activity.findViewById(R.id.location_box);
         locationSwitch = activity.findViewById(R.id.location_switch);
+        locationHint = activity.findViewById(R.id.location_hint);
         locationSwitch.setOnClickListener(v -> {
             if (locationSwitch.isChecked()) {
                 startSharingLocation();
@@ -101,8 +103,15 @@ class FriendsSection {
             String email = Friends.user().getEmail();
             signOut.setText("Signed in" + (email == null ? "" : " as " + email) + " \u00B7 Sign out");
         }
-        locationBox.setVisibility(setUp ? View.VISIBLE : View.GONE);
-        locationSwitch.setChecked(LocationSharing.isEnabled(activity));
+        // Always shown, so it's clear the feature exists; usable once set up.
+        locationBox.setVisibility(View.VISIBLE);
+        locationSwitch.setEnabled(setUp);
+        locationSwitch.setChecked(setUp && LocationSharing.isEnabled(activity));
+        locationHint.setText(setUp
+                ? "Only friends who added your code (and you added theirs) can see it. Turning this off deletes it."
+                : signedIn ? "Choose your name and tap Start sharing above first."
+                : "Sign in with Google above first, then you can share your location.");
+        activity.findViewById(R.id.friends_map).setVisibility(setUp ? View.VISIBLE : View.GONE);
         if (!setUp) {
             add.setVisibility(View.GONE);
             code.setText("");

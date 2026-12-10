@@ -165,6 +165,12 @@ public class MainActivity extends Activity {
         reminderSwitch.setOnCheckedChangeListener((b, checked) -> store.setRemindersEnabled(checked));
 
         friendsSection = new FriendsSection(this);
+        try {
+            ((TextView) findViewById(R.id.app_version)).setText("Pedometer version "
+                    + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (PackageManager.NameNotFoundException e) {
+            // Can't happen for our own package.
+        }
         sensorManager = getSystemService(SensorManager.class);
         if (sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) == null) {
             status.setText("Sorry, this phone has no step counter sensor.");
