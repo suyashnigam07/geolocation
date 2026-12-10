@@ -14,6 +14,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.credentials.ClearCredentialStateRequest;
@@ -54,6 +55,10 @@ class FriendsSection {
     private final LinearLayout list;
     private final TextView message;
     private final Button add;
+    private final View locationBox;
+    private final Switch locationSwitch;
+    static final int REQUEST_LOCATION = 20;
+    static final int REQUEST_BACKGROUND_LOCATION = 21;
     private List<Friends.Activity> lastFriends = new ArrayList<>();
 
     FriendsSection(Activity activity) {
@@ -66,6 +71,18 @@ class FriendsSection {
         list = activity.findViewById(R.id.friends_list);
         message = activity.findViewById(R.id.friends_message);
         add = activity.findViewById(R.id.friends_add);
+        locationBox = activity.findViewById(R.id.location_box);
+        locationSwitch = activity.findViewById(R.id.location_switch);
+        locationSwitch.setOnClickListener(v -> {
+            if (locationSwitch.isChecked()) {
+                startSharingLocation();
+            } else {
+                LocationSharing.disable(activity);
+                showMessage("Stopped sharing your location.");
+            }
+        });
+        activity.findViewById(R.id.friends_map).setOnClickListener(
+                v -> activity.startActivity(new Intent(activity, FriendsMapActivity.class)));
         activity.findViewById(R.id.friends_google).setOnClickListener(v -> signInWithGoogle());
         activity.findViewById(R.id.friends_start).setOnClickListener(v -> startSharing());
         signOut.setOnClickListener(v -> confirmSignOut());
@@ -84,6 +101,8 @@ class FriendsSection {
             String email = Friends.user().getEmail();
             signOut.setText("Signed in" + (email == null ? "" : " as " + email) + " \u00B7 Sign out");
         }
+        locationBox.setVisibility(setUp ? View.VISIBLE : View.GONE);
+        locationSwitch.setChecked(LocationSharing.isEnabled(activity));
         if (!setUp) {
             add.setVisibility(View.GONE);
             code.setText("");
@@ -106,6 +125,55 @@ class FriendsSection {
                 showMessage("Couldn't reach the internet to update friends.");
             }
         });
+    }
+
+    /**
+     * Turns on location sharing, asking first for location permission and
+     * then for "Allow all the time" so sharing works when the app is closed.
+     */
+    void startSharingLocation() {
+        if (!LocationSharing.hasForegroundPermission(activity)) {
+            locationSwitch.setChecked(false);
+            activity.requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST_LOCATION);
+            return;
+        }
+        if (!LocationSharing.hasBackgroundPermission(activity)) {
+            locationSwitch.setChecked(false);
+            new AlertDialog.Builder(activity)
+                    .setTitle("Share while the app is closed?")
+                    .setMessage("To keep your friends' map up to date when the app is closed, choose "
+                            + "\"Allow all the time\" on the next screen. Android then updates your "
+                            + "location a few times an hour.")
+                    .setPositiveButton("Continue", (d, w) -> activity.requestPermissions(
+                            new String[]{android.Manifest.permission.ACCESS_BACKGROUND_LOCATION},
+                            REQUEST_BACKGROUND_LOCATION))
+                    .setNegativeButton("Only while open", (d, w) -> enableSharing(false))
+                    .show();
+            return;
+        }
+        enableSharing(true);
+    }
+
+    /** Called by MainActivity with the answer to a location permission request. */
+    void onLocationPermissionResult(int requestCode) {
+        if (requestCode == REQUEST_LOCATION) {
+            if (LocationSharing.hasForegroundPermission(activity)) {
+                startSharingLocation();
+            } else {
+                showMessage("Location permission is needed to share your location.");
+            }
+        } else if (requestCode == REQUEST_BACKGROUND_LOCATION) {
+            enableSharing(LocationSharing.hasBackgroundPermission(activity));
+        }
+    }
+
+    private void enableSharing(boolean inBackground) {
+        locationSwitch.setChecked(true);
+        showMessage(inBackground ? "Sharing your location with friends."
+                : "Sharing your location while the app is open.");
+        LocationSharing.enable(activity).addOnFailureListener(activity,
+                e -> showMessage("Couldn't share your location. Check your internet connection."));
     }
 
     /** Shows Google's account picker, then signs in to Firebase with the chosen account. */
@@ -160,25 +228,29 @@ class FriendsSection {
                 .setTitle("Sign out?")
                 .setMessage("Friends stop updating on this phone until you sign in again. "
                         + "Your code and friends stay saved in your account.")
-                .setPositiveButton("Sign out", (d, w) -> {
-                    Friends.signOut(activity);
-                    lastFriends = new ArrayList<>();
-                    // Also forget the chosen account so the account picker shows next time.
-                    CredentialManager.create(activity).clearCredentialStateAsync(
-                            new ClearCredentialStateRequest(), new CancellationSignal(), mainThread(),
-                            new CredentialManagerCallback<Void, ClearCredentialException>() {
-                                @Override
-                                public void onResult(Void result) {
-                                }
-
-                                @Override
-                                public void onError(ClearCredentialException e) {
-                                }
-                            });
-                    refresh();
-                })
+                .setPositiveButton("Sign out", (d, w) -> LocationSharing.disable(activity)
+                        // Sign out only after your shared location is deleted.
+                        .addOnCompleteListener(activity, t -> signOutNow()))
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void signOutNow() {
+        Friends.signOut(activity);
+        lastFriends = new ArrayList<>();
+        // Also forget the chosen account so the account picker shows next time.
+        CredentialManager.create(activity).clearCredentialStateAsync(
+                new ClearCredentialStateRequest(), new CancellationSignal(), mainThread(),
+                new CredentialManagerCallback<Void, ClearCredentialException>() {
+                    @Override
+                    public void onResult(Void result) {
+                    }
+
+                    @Override
+                    public void onError(ClearCredentialException e) {
+                    }
+                });
+        refresh();
     }
 
     private static Executor mainThread() {
@@ -284,6 +356,7 @@ class FriendsSection {
                     showMessage("Adding…");
                     Friends.add(activity, input.getText().toString()).addOnCompleteListener(activity, t -> {
                         if (t.isSuccessful()) {
+                            LocationSharing.sendCurrentLocation(activity);
                             refresh();
                         } else {
                             Exception e = t.getException();
@@ -303,6 +376,7 @@ class FriendsSection {
                 .setPositiveButton("Remove", (d, w) -> Friends.remove(activity, friend.uid)
                         .addOnCompleteListener(activity, t -> {
                             lastFriends.removeIf(f -> f.uid.equals(friend.uid));
+                            LocationSharing.sendCurrentLocation(activity);
                             refresh();
                         }))
                 .setNegativeButton("Cancel", null)

@@ -21,6 +21,15 @@ rules_version = '2';
 //   - calories: int (required, 0-20000) - calories burned on `date`
 //   - updated: timestamp (required, server time of the write)
 //
+// Collection: locations
+// Document ID: Firebase Auth uid of the owner (exists only while they share)
+// Fields:
+//   - name: string (required, 1-40 chars) - name shown on friends' map
+//   - lat: number (required, -90..90), lng: number (required, -180..180)
+//   - accuracy: number (required, 0-100000 m)
+//   - readers: list<string> (required, max 3) - must equal the owner's users/{uid}.readers
+//   - updated: timestamp (required, server time of the write)
+//
 // Sharing is mutual: a person's document is readable only by themselves and
 // by the uids they put in `readers` (the friends whose codes they added).
 // ===============================================================
@@ -93,6 +102,19 @@ service cloud.firestore {
         && data.updated == request.time;
     }
 
+    function isValidLocation(uid, data) {
+      let fields = ['name', 'lat', 'lng', 'accuracy', 'readers', 'updated'];
+      return hasOnlyAllowedFields(fields) && hasRequiredFields(fields)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100000
+        && isValidReaders(data.readers)
+        // Only the friends this person added (their own sharing list) may be readers.
+        && data.readers == get(/databases/$(database)/documents/users/$(uid)).data.readers
+        && data.updated == request.time;
+    }
+
     // ===============================================================
     // Rules
     // ===============================================================
@@ -112,6 +134,15 @@ service cloud.firestore {
       allow read: if isOwner(userId)
                   || (isAuthenticated() && request.auth.uid in resource.data.readers);
       allow create, update: if isOwner(userId) && isValidUserDoc(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // Live location shared with friends. Only the owner writes it; only the
+    // owner and the friends they added can read it; deleting it stops sharing.
+    match /locations/{userId} {
+      allow read: if isOwner(userId)
+                  || (isAuthenticated() && request.auth.uid in resource.data.readers);
+      allow create, update: if isOwner(userId) && isValidLocation(userId, request.resource.data);
       allow delete: if isOwner(userId);
     }
   }

@@ -10,6 +10,12 @@
     <!-- Walk detection on Android 9 and older. -->
     <uses-permission android:name="com.google.android.gms.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Sharing live location with friends while the app is closed. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
@@ -53,6 +59,15 @@
         <receiver
             android:name=".WalkDetector"
             android:exported="false" />
+
+        <receiver
+            android:name=".LocationUpdateReceiver"
+            android:exported="false" />
+
+        <activity
+            android:name=".FriendsMapActivity"
+            android:exported="false"
+            android:label="Friends map" />
 
         <receiver
             android:name=".BootReceiver"

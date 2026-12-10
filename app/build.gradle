@@ -12,8 +12,8 @@ android {
         applicationId 'com.simple.pedometer'
         minSdk 26
         targetSdk 34
-        versionCode 17
-        versionName '2.5'
+        versionCode 18
+        versionName '2.6'
     }
 
     signingConfigs {
@@ -48,4 +48,6 @@ dependencies {
     implementation 'androidx.credentials:credentials:1.6.0'
     implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
     implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.1'
+    // OpenStreetMap map for the friends map (free, no API key).
+    implementation 'org.osmdroid:osmdroid-android:6.1.20'
 }

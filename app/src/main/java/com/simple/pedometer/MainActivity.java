@@ -215,6 +215,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == FriendsSection.REQUEST_LOCATION
+                || requestCode == FriendsSection.REQUEST_BACKGROUND_LOCATION) {
+            friendsSection.onLocationPermissionResult(requestCode);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                 && checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION)
                         != PackageManager.PERMISSION_GRANTED) {

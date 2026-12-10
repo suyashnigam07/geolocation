@@ -27,6 +27,7 @@ public class BootReceiver extends BroadcastReceiver {
         }
         WalkDetector.register(context);
         MoveReminder.schedule(context);
+        LocationSharing.startUpdates(context);
         PendingResult pending = goAsync();
         StepCounterReader.readOnce(context, pending::finish);
     }

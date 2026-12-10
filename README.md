@@ -22,6 +22,8 @@ notification) while you are walking.
   pulse trace and beat-to-beat chart. Not an ECG and not a diagnosis.
 - Friends: share steps with up to 3 friends and see everyone ranked on the main screen
   (mutual friend codes; pulse and heart data are never shared)
+- Share your live location with friends and see them on an OpenStreetMap map
+  (off by default; only mutual friends can see it; turning it off deletes it)
 - Light and dark mode
 - Pulse rate: tap the heart, cover the back camera and flash with your fingertip
   for ~20 seconds (an estimate, not a medical device)
