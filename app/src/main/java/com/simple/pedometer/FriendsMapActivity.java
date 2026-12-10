@@ -13,6 +13,7 @@ import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
 
 import org.osmdroid.config.Configuration;
+import org.osmdroid.config.IConfigurationProvider;
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory;
 import org.osmdroid.util.BoundingBox;
 import org.osmdroid.util.GeoPoint;
@@ -50,7 +51,7 @@ public class FriendsMapActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // OpenStreetMap asks apps to identify themselves; keep the tile cache in app storage.
-        Configuration config = Configuration.getInstance();
+        IConfigurationProvider config = Configuration.getInstance();
         config.setUserAgentValue(getPackageName());
         config.setOsmdroidBasePath(new File(getCacheDir(), "osmdroid"));
         config.setOsmdroidTileCache(new File(getCacheDir(), "osmdroid/tiles"));
